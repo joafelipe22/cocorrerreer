@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Extreme Traffic Racing: 10 Laps</title>
+    <style>
+        body { margin: 0; background: #0a0a0a; font-family: 'Arial Black', sans-serif; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; color: white; }
+        #game-container { position: relative; border: 6px solid #333; box-shadow: 0 0 100px rgba(0,210,255,0.2); }
+        canvas { display: block; background: #111; }
+        #ui { position: absolute; top: 20px; left: 20px; pointer-events: none; width: 250px; }
+        .hud { background: rgba(0,0,0,0.85); padding: 12px; border-radius: 8px; margin-bottom: 10px; border-left: 6px solid #00d2ff; font-size: 14px; }
+        .nitro-bar { width: 100%; height: 12px; background: #222; margin-top: 8px; border-radius: 6px; overflow: hidden; border: 1px solid #444; }
+        #nitro-fill { width: 100%; height: 100%; background: linear-gradient(90deg, #00d2ff, #3a86ff); transition: 0.1s; }
+        #msg-layer { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.9); z-index: 30; text-align: center; }
+        .btn-start { padding: 20px 50px; font-size: 24px; background: #00d2ff; color: #000; border: none; border-radius: 50px; cursor: pointer; font-weight: bold; text-transform: uppercase; }
+        .danger { color: #ff0044; animation: blink 0.5s infinite; }
+        @keyframes blink { 0% { opacity: 1; } 50% { opacity: 0.3; } 100% { opacity: 1; } }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui">
+            <div class="hud" style="border-color: #f1c40f;">🏁 VOLTA: <span id="lap">1</span> / 10</div>
+            <div class="hud">🏆 POSIÇÃO: <span id="pos">1º</span></div>
+            <div class="hud">⚡ NITRO (SHIFT)
+                <div class="nitro-bar"><div id="nitro-fill"></div></div>
+            </div>
+            <div class="hud">🚀 VELOCIDADE: <span id="speed">0</span> KM/H</div>
+        </div>
+
+        <div id="msg-layer">
+            <h1 id="title" style="font-size: 60px; margin-bottom: 10px; color: #00d2ff;">TRAFFIC RIDER</h1>
+            <p id="sub" style="margin-bottom: 30px;">DESVIE DOS CARROS CINZAS E VENÇA OS RIVAIS!</p>
+            <div id="timer" style="font-size: 100px; margin-bottom: 20px;"></div>
+            <button class="btn-start" id="btn" onclick="initGame()">INICIAR GP</button>
+        </div>
+
+        <canvas id="raceCanvas" width="800" height="600"></canvas>
+    </div>
+
+<script>
+    const canvas = document.getElementById('raceCanvas');
+    const ctx = canvas.getContext('2d');
+
+    const LAP_DIST = 6000; 
+    const TOTAL_LAPS = 10;
+    let running = false;
+    let finished = false;
+
+    const player = { 
+        x: 400, y: 500, w: 40, h: 70, 
+        speed: 0, max: 14, nitroMax: 20, 
+        accel: 0.15, nitro: 100, dist: 0, lap: 1, 
+        color: '#00d2ff', crash: 0 
+    };
+
+    const rivals = [
+        { x: 250, speed: 0, max: 13.5, dist: 0, color: '#ff0044', name: 'RIVAL A' },
+        { x: 400, speed: 0, max: 13.8, dist: 0, color: '#bc13fe', name: 'RIVAL B' },
+        { x: 550, speed: 0, max: 13.2, dist: 0, color: '#39ff14', name: 'RIVAL C' }
+    ];
+
+    // Carros de tráfego (NPCs lentos)
+    let traffic = [];
+    function spawnTraffic() {
+        if(traffic.length < 8) {
+            traffic.push({
+                x: [180, 290, 400, 510, 620][Math.floor(Math.random()*5)],
+                dist: player.dist + 800 + Math.random()*1000,
+                speed: 5 + Math.random()*3,
+                w: 40, h: 70, color: '#777'
+            });
+        }
+    }
+
+    const keys = {};
+    window.addEventListener('keydown', e => keys[e.code] = true);
+    window.addEventListener('keyup', e => keys[e.code] = false);
+
+    function initGame() {
+        document.getElementById('btn').style.display = 'none';
+        document.getElementById('sub').style.display = 'none';
+        let c = 3;
+        const tDiv = document.getElementById('timer');
+        const count = setInterval(() => {
+            if(c > 0) { tDiv.innerText = c; c--; }
+            else if(c === 0) { tDiv.innerText = "GO!"; c--; }
+            else { clearInterval(count); document.getElementById('msg-layer').style.display = 'none'; running = true; }
+        }, 800);
+    }
+
+    function update() {
+        if (!running || finished) return;
+
+        // Controle de Batida
+        if(player.crash > 0) {
+            player.speed = 0;
+            player.crash--;
+        } else {
+            // Lógica de Velocidade
+            let targetMax = player.max;
+            if((keys['ShiftLeft'] || keys['Space']) && player.nitro > 1) {
+                targetMax = player.nitroMax;
+                player.nitro -= 0.6;
+                player.speed += 0.25;
+            } else {
+                player.nitro = Math.min(100, player.nitro + 0.15);
+            }
+
+            if(keys['ArrowUp'] || keys['KeyW']) player.speed += player.accel;
+            else player.speed *= 0.97;
+
+            player.speed = Math.max(0, Math.min(player.speed, targetMax));
+        }
+
+        player.dist += player.speed;
+        player.lap = Math.floor(player.dist / LAP_DIST) + 1;
+        if(player.lap > TOTAL_LAPS) endRace();
+
+        // Movimento Lateral
+        if(keys['ArrowLeft'] || keys['KeyA']) player.x -= 7;
+        if(keys['ArrowRight'] || keys['KeyD']) player.x += 7;
+        player.x = Math.max(160, Math.min(600, player.x));
+
+        // Atualizar Rivais
+        rivals.forEach(r => {
+            r.speed = Math.min(r.speed + 0.1, r.max);
+            r.dist += r.speed;
+        });
+
+        // Atualizar Tráfego e Colisão
+        spawnTraffic();
+        traffic.forEach((t, i) => {
+            t.dist += t.speed;
+            // Colisão com Player
+            let relY = 500 - (t.dist - player.dist);
+            if(Math.abs(relY) < 60 && Math.abs(player.x - t.x) < 35 && player.crash === 0) {
+                player.crash = 50; // Trava por 50 frames
+                player.speed = 0;
+                player.nitro = Math.max(0, player.nitro - 30);
+            }
+            // Remover tráfego que ficou muito para trás
+            if(relY > 800) traffic.splice(i, 1);
+        });
+
+        // Ranking
+        const rank = [player, ...rivals].sort((a,b) => b.dist - a.dist);
+        const myPos = rank.findIndex(c => c === player) + 1;
+
+        // UI
+        document.getElementById('lap').innerText = Math.min(TOTAL_LAPS, player.lap);
+        document.getElementById('pos').innerText = myPos + "º";
+        document.getElementById('speed').innerText = Math.floor(player.speed * 15);
+        document.getElementById('nitro-fill').style.width = player.nitro + "%";
+    }
+
+    function draw() {
+        ctx.clearRect(0,0,800,600);
+
+        // Estrada
+        ctx.fillStyle = '#222'; ctx.fillRect(150, 0, 500, 600);
+        ctx.fillStyle = '#333'; ctx.fillRect(150, 0, 10, 600); ctx.fillRect(640, 0, 10, 600);
+
+        // Faixas Pontilhadas
+        ctx.strokeStyle = '#555'; ctx.setLineDash([40, 20]);
+        ctx.lineDashOffset = -(player.dist % 60);
+        for(let x=260; x<600; x+=110) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 600); ctx.stroke();
+        }
+
+        // Linha de Chegada
+        let finishY = 500 - (LAP_DIST - (player.dist % LAP_DIST));
+        if(finishY > -100 && finishY < 700) {
+            ctx.fillStyle = '#fff'; ctx.fillRect(150, finishY, 500, 50);
+            ctx.fillStyle = '#000'; ctx.font = "bold 25px Arial"; ctx.fillText("🏁 VOLTA / FINAL", 300, finishY + 35);
+        }
+
+        const drawCar = (c, y, color, label) => {
+            ctx.fillStyle = color; ctx.fillRect(c.x, y, 40, 70); // Corpo
+            ctx.fillStyle = 'rgba(255,255,255,0.2)'; ctx.fillRect(c.x+5, y+10, 30, 15); // Vidro
+            ctx.fillStyle = '#fff'; ctx.font = "10px Arial"; ctx.fillText(label, c.x, y - 5);
+        };
+
+        // Desenhar Tráfego
+        traffic.forEach(t => {
+            let ry = 500 - (t.dist - player.dist);
+            if(ry > -100 && ry < 700) drawCar(t, ry, t.color, "TRAFEGO");
+        });
+
+        // Desenhar Rivais
+        rivals.forEach(r => {
+            let ry = 500 - (r.dist - player.dist);
+            if(ry > -100 && ry < 700) drawCar(r, ry, r.color, "RIVAL");
+        });
+
+        // Desenhar Player
+        if(player.crash % 10 < 5) drawCar(player, 500, player.color, "VOCÊ");
+        if(player.crash > 0) { ctx.fillStyle = "red"; ctx.font="bold 30px Arial"; ctx.fillText("BATIDA!", 340, 450); }
+
+        update();
+        requestAnimationFrame(draw);
+    }
+
+    function endRace() {
+        finished = true;
+        document.getElementById('msg-layer').style.display = 'flex';
+        document.getElementById('title').innerText = "FIM DE PROVA";
+        document.getElementById('timer').style.fontSize = "40px";
+        document.getElementById('timer').innerText = "POSIÇÃO: " + document.getElementById('pos').innerText;
+        document.getElementById('btn').style.display = 'block';
+        document.getElementById('btn').innerText = "REINICIAR GP";
+        document.getElementById('btn').onclick = () => location.reload();
+    }
+
+    draw();
+</script>
+</body>
+</html>
